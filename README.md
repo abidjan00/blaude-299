@@ -5,7 +5,46 @@ Weeks 1 and 2 are implemented: prepare stories, train a tokenizer, load batches,
 and build a decoder-only Transformer. A tiny-batch experiment checks that it can
 learn. Week 3 adds training, validation, resumable checkpoints, a bigram baseline,
 and loss charts. Week 4 adds saved-model text samples and full-validation evaluation.
-A chat interface is later work.
+Week 5 adds prompt experiments with adjustable sampling and output length.
+Week 6 compares the Bigram and Transformer on the same prompt.
+Week 7 adds local corpora, adapts a saved Transformer to Python documentation,
+and measures both checkpoints on held-out text from both domains.
+
+## Run the Week 7 showcase
+
+If the showcase artifacts are already on this machine, replay the measured
+results and the saved generation samples in the terminal.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m blaude.benchmark --replay artifacts/week7-showcase/report.json
+```
+
+The [Week 7 guide](docs/week_7.md) explains the experiment, its results, and
+how to reproduce the corpus, adaptation, and benchmark.
+
+## Run Week 6 model comparison
+
+With the project Python environment active, run this from the project folder.
+The command displays both story continuations side by side in the terminal.
+
+```powershell
+python -m blaude.compare --checkpoint artifacts/week4-full/best.pt --prompt "Once upon a time, there was a little" --temperature 0.7 --top-k 20 --max-new-tokens 35
+```
+
+See the [Week 6 guide](docs/week_6.md) for the required files, a sample run,
+and instructions for saving comparisons.
+
+## Run Week 5 generation
+
+From the project folder in PowerShell, continue a story using the trained
+Transformer and its matching tokenizer.
+
+```powershell
+.\.venv\Scripts\python.exe -m blaude.generate --checkpoint artifacts/week4-full/best.pt --prompt "Once upon a time, there was a little" --temperature 0.7 --top-k 20 --max-new-tokens 35
+```
+
+See the [Week 5 guide](docs/week_5.md) for a short experiment and instructions
+for saving your results.
 
 ## Run Week 4: training and early text samples
 

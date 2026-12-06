@@ -37,8 +37,7 @@ class ModelConfig:
 
 
 class CausalSelfAttention(nn.Module):
-    """Each position attends to itself and earlier real positions only."""
-
+    
     def __init__(self, config):
         super().__init__()
         self.n_heads = config.n_heads

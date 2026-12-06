@@ -50,16 +50,16 @@ at a time using its own previous predictions. Unlike the Week 2 memorization
 check, future answers are not supplied. It keeps only the latest context window
 and stops at the story-ending token or the length limit.
 
-The early-sample protocol uses seed 299, temperature 0.8, top 40 candidates, and
-up to 80 new tokens. Padding and unknown tokens cannot be sampled. A seed makes
-the random choices repeatable within the same environment. It is not evidence
-that the generated story is correct. Prompt and length can be changed with
-`--prompt` and `--max-new-tokens`; broader setting comparisons remain later work.
+The default early-sample protocol uses seed 299, temperature 0.8, the top 40
+candidates, and up to 80 new tokens. With `--temperature` and `--top-k`, you can
+favor more likely continuations. Use `--max-new-tokens` to limit the length.
+The generator excludes padding and unknown tokens from sampling. A seed makes
+the random choices repeatable within the same environment.
 
 Use the same prompts and seeds when comparing checkpoints. Include awkward
 samples, not only successful ones. Check whether sentences are readable, stay
-on topic, and repeat phrases. These informal samples are not the final 20-prompt
-evaluation planned for Week 7.
+on topic, and repeat phrases. The [Week 5 guide](week_5.md) shows how to run
+prompt experiments. The final evaluation is planned for Week 9.
 
 ## Evaluate all validation stories
 
