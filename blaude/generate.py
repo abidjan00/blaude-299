@@ -1,6 +1,7 @@
 """Generate early text samples from a saved training checkpoint on CPU."""
 
 import argparse
+import math
 from pathlib import Path
 import sys
 
@@ -10,6 +11,9 @@ from tokenizers import Tokenizer
 from .checkpoint import load_checkpoint
 from .data import file_hash, write_json
 from .model import BlaudeModel, ModelConfig
+
+DEFAULT_TEMPERATURE = 0.8
+DEFAULT_TOP_K = 40
 
 
 def load_model(checkpoint_path, data_dir):
@@ -31,12 +35,17 @@ def load_model(checkpoint_path, data_dir):
     return model, tokenizer, state
 
 
-def generate(model, tokenizer, prompt, max_new_tokens=80, seed=299):
-    """Fixed early-sample protocol: temperature 0.8, top 40, no repetition penalty."""
+def generate(model, tokenizer, prompt, max_new_tokens=80, seed=299, *,
+             temperature=DEFAULT_TEMPERATURE, top_k=DEFAULT_TOP_K):
+    """Sample a story continuation from the model's next-token predictions."""
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("Enter a nonempty text prompt")
     if not 1 <= max_new_tokens <= 512 or not 0 <= seed < 2**63:
         raise ValueError("Use 1-512 new tokens and a nonnegative seed below 2**63")
+    if not math.isfinite(temperature) or temperature <= 0:
+        raise ValueError("Temperature must be finite and positive")
+    if not isinstance(top_k, int) or top_k < 1:
+        raise ValueError("Top-k must be a positive integer")
     ids = tokenizer.encode(prompt).ids
     eos = tokenizer.token_to_id("<|endoftext|>")
     blocked = [tokenizer.token_to_id(name) for name in ("<|pad|>", "<|unk|>")]
@@ -54,14 +63,17 @@ def generate(model, tokenizer, prompt, max_new_tokens=80, seed=299):
             for _ in range(max_new_tokens):
                 # Keep the newest context and restart learned positions at zero.
                 inputs = torch.tensor([ids[-model.config.context_length:]], dtype=torch.long)
-                scores = model(inputs)["logits"][0, -1].clone() / 0.8
+                scores = model(inputs)["logits"][0, -1].clone()
                 scores[blocked] = -float("inf")
-                if not torch.isfinite(scores).any():
+                finite_count = int(torch.isfinite(scores).sum())
+                if not finite_count:
                     raise RuntimeError("Model has no finite candidate score")
-                values, indices = torch.topk(scores, min(40, int(torch.isfinite(scores).sum())))
+                values, indices = torch.topk(scores, min(top_k, finite_count))
                 if not torch.isfinite(values).all():
                     raise RuntimeError("Invalid model scores during sampling")
-                selected = torch.multinomial(values.softmax(-1), 1, generator=generator).item()
+                scale = max(temperature, torch.finfo(values.dtype).tiny)
+                probabilities = ((values - values[0]) / scale).softmax(-1)
+                selected = torch.multinomial(probabilities, 1, generator=generator).item()
                 token = int(indices[selected])
                 ids.append(token)
                 if token == eos:
@@ -72,16 +84,22 @@ def generate(model, tokenizer, prompt, max_new_tokens=80, seed=299):
     return {"prompt": prompt, "text": tokenizer.decode(ids, skip_special_tokens=True),
             "new_token_ids": ids[initial_length:], "new_tokens": len(ids) - initial_length,
             "stopped_on_eos": stopped_on_eos, "seed": seed,
-            "temperature": 0.8, "top_k": 40, "max_new_tokens": max_new_tokens}
+            "temperature": temperature, "top_k": top_k, "max_new_tokens": max_new_tokens}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--data", type=Path, default=Path("data/week1"))
-    parser.add_argument("--prompt", default="Once upon a time, there was a little")
-    parser.add_argument("--max-new-tokens", type=int, default=80)
+    parser.add_argument("--prompt", default="Once upon a time, there was a little",
+                        help="opening text to continue (default: %(default)s)")
+    parser.add_argument("--max-new-tokens", type=int, default=80,
+                        help="maximum tokens to add after the prompt, from 1 to 512 (default: %(default)s)")
     parser.add_argument("--seed", type=int, default=299)
+    parser.add_argument("--temperature", type=float, default=DEFAULT_TEMPERATURE,
+                        help="sampling temperature (default: %(default)s)")
+    parser.add_argument("--top-k", type=int, default=DEFAULT_TOP_K,
+                        help="number of likely candidates to sample from (default: %(default)s)")
     parser.add_argument("--threads", type=int, default=2)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
@@ -92,7 +110,8 @@ def main():
     try:
         torch.set_num_threads(args.threads)
         model, tokenizer, state = load_model(args.checkpoint, args.data)
-        result = generate(model, tokenizer, args.prompt, args.max_new_tokens, args.seed)
+        result = generate(model, tokenizer, args.prompt, args.max_new_tokens, args.seed,
+                          temperature=args.temperature, top_k=args.top_k)
         result.update(checkpoint_step=state["step"], checkpoint_sha256=state["loaded_checkpoint_sha256"])
         # Byte-level tokens can decode to Unicode, including replacement characters
         # in untrained samples. Windows' legacy console encoding may reject them.

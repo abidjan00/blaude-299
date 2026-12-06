@@ -2,6 +2,7 @@
 
 import csv
 import json
+import shutil
 
 import numpy as np
 import pytest
@@ -162,6 +163,45 @@ def test_resume_rejects_changed_settings_and_old_snapshot(prepared, tmp_path):
     torch.save({"config": {}, "model_state_dict": {}}, tmp_path / "old.pt")
     with pytest.raises(ValueError, match="Week 3"):
         load_checkpoint(tmp_path / "old.pt")
+
+
+def test_initialize_weights_on_new_data_with_fresh_optimizer(prepared, tmp_path):
+    from blaude.checkpoint import load_checkpoint
+
+    source = tmp_path / "base"
+    run_training(prepared, source, steps=2, threads=1)
+    parent_path = source / "last.pt"
+    parent = load_checkpoint(parent_path)
+    new_data = tmp_path / "new-data"
+    shutil.copytree(prepared, new_data)
+    np.save(new_data / "train.tokens.npy", np.array([4, 4, 4, 2, 3, 3, 2], dtype=np.uint32))
+    manifest_path = new_data / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["files"]["train.tokens.npy"] = file_hash(new_data / "train.tokens.npy")
+    write_json(manifest_path, manifest)
+    output = tmp_path / "adapted"
+    summary = run_training(new_data, output, steps=1, threads=1, init_from=parent_path)
+    adapted = load_checkpoint(output / "last.pt")
+
+    assert summary["start_step"] == 0 and adapted["step"] == 1
+    assert summary["initial_validation_loss"] == pytest.approx(
+        json.loads((source / "summary.json").read_text())["final_validation_loss"])
+    assert adapted["settings"]["initialization"]["checkpoint_sha256"] == file_hash(parent_path)
+    assert adapted["settings"]["source_data_sha256"] != parent["settings"]["source_data_sha256"]
+    assert all(state["step"].item() == 1 for state in adapted["optimizer_state_dict"]["state"].values())
+    assert any(not torch.equal(weights, parent["model_state_dict"][name])
+               for name, weights in adapted["model_state_dict"].items())
+    continued = tmp_path / "continued"
+    run_training(new_data, continued, steps=2, threads=1, resume=output / "last.pt")
+    assert load_checkpoint(continued / "last.pt")["settings"]["initialization"] == adapted["settings"]["initialization"]
+    with pytest.raises(ValueError, match="Choose either"):
+        run_training(new_data, tmp_path / "invalid", resume=parent_path, init_from=parent_path)
+    with (new_data / "tokenizer.json").open("a", encoding="utf-8") as handle:
+        handle.write(" ")
+    manifest["files"]["tokenizer.json"] = file_hash(new_data / "tokenizer.json")
+    write_json(manifest_path, manifest)
+    with pytest.raises(ValueError, match="checkpoint tokenizer does not match"):
+        run_training(new_data, tmp_path / "wrong-tokenizer", threads=1, init_from=parent_path)
 
 
 def test_failed_checkpoint_write_preserves_previous_checkpoint(tmp_path, monkeypatch):

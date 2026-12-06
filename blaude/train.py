@@ -75,7 +75,9 @@ def load_data(data_dir, context_length):
 
 def run_training(data_dir, output_dir, *, steps=50, batch_size=4, eval_every=25,
                  validation_batches=10, learning_rate=0.0003, seed=299,
-                 threads=2, preset="small", resume=None):
+                 threads=2, preset="small", resume=None, init_from=None):
+    if resume is not None and init_from is not None:
+        raise ValueError("Choose either --resume or --init-from")
     if min(steps, batch_size, eval_every, threads) < 1 or validation_batches < 0:
         raise ValueError("steps, batch size, evaluation interval, and threads must be positive; validation batches must be nonnegative")
     if not math.isfinite(learning_rate) or learning_rate <= 0:
@@ -109,6 +111,19 @@ def run_training(data_dir, output_dir, *, steps=50, batch_size=4, eval_every=25,
         "weights_saved": True, "resumable": True,
     }
     start_step, total_train_tokens = 0, 0
+    if init_from is not None:
+        parent_hash = file_hash(init_from)
+        parent = load_checkpoint(init_from)
+        if file_hash(init_from) != parent_hash:
+            raise ValueError("Initialization checkpoint changed while loading")
+        if parent["settings"]["source_data_sha256"]["tokenizer.json"] != hashes["tokenizer.json"]:
+            raise ValueError("Initialization checkpoint tokenizer does not match the new dataset")
+        if parent["settings"]["model"] != settings["model"]:
+            raise ValueError("Initialization model configuration differs; use the checkpoint's preset")
+        model.load_state_dict(parent["model_state_dict"])
+        settings["initialization"] = {"checkpoint": str(init_from), "checkpoint_sha256": parent_hash,
+                                      "checkpoint_step": parent["step"], "mode": "weights_only"}
+        del parent
     if resume is not None:
         state = load_checkpoint(resume)
         for key in ("model", "batch_size", "seed", "learning_rate", "weight_decay", "gradient_clip",
@@ -124,6 +139,8 @@ def run_training(data_dir, output_dir, *, steps=50, batch_size=4, eval_every=25,
         torch.set_rng_state(state["torch_rng_state"])
         total_train_tokens = state["total_training_targets"]
         settings["resumed_from"] = str(Path(resume).resolve())
+        if "initialization" in state["settings"]:
+            settings["initialization"] = state["settings"]["initialization"]
     # Check the plotting dependency before creating a run or spending time training.
     import matplotlib  # noqa: F401
     output_dir.mkdir(parents=True, exist_ok=False)
@@ -211,7 +228,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, default=Path("data/week1"))
     parser.add_argument("--output", type=Path, default=Path("artifacts/week3"))
-    parser.add_argument("--resume", type=Path, help="Continue a checkpoint into a NEW output folder; --steps is the total target")
+    start = parser.add_mutually_exclusive_group()
+    start.add_argument("--resume", type=Path, help="Continue the same run; --steps is the total target")
+    start.add_argument("--init-from", type=Path, help="Copy model weights into a new run with a fresh optimizer and step counter")
     parser.add_argument("--steps", type=int, default=50)
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--eval-every", type=int, default=25)
