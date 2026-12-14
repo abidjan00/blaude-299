@@ -1,4 +1,4 @@
-"""Prepare a local JSONL corpus with an existing Blaude tokenizer."""
+"""Prepare a local JSONL corpus with an existing or freshly fitted Blaude tokenizer."""
 
 import argparse
 import json
@@ -10,7 +10,7 @@ from tokenizers import Tokenizer
 
 from .data import SPECIAL_TOKENS, file_hash, prepare_records, read_jsonl, split_records, write_json, write_jsonl
 from .loader import TokenDataset
-from .tokenizer import encode_split
+from .tokenizer import encode_split, train_tokenizer
 
 SPLITS = ("train", "validation", "test")
 
@@ -35,8 +35,8 @@ def assign_splits(rows, records, seed):
 
 
 def ingest(input_path, tokenizer_path, output, domain, *, source_metadata=None,
-           license_file=None, seed=299, min_words=15, max_words=1000):
-    input_path, tokenizer_path, output = map(Path, (input_path, tokenizer_path, output))
+           license_file=None, seed=299, min_words=15, max_words=1000, vocab_size=4096):
+    input_path, output = Path(input_path), Path(output)
     if not domain.strip():
         raise ValueError("Provide a nonempty domain name")
     if output.exists():
@@ -60,8 +60,16 @@ def ingest(input_path, tokenizer_path, output, domain, *, source_metadata=None,
     with TemporaryDirectory(prefix=".ingest-", dir=output.parent) as temporary:
         prepared = Path(temporary) / "prepared"
         prepared.mkdir()
-        shutil.copyfile(tokenizer_path, prepared / "tokenizer.json")
-        tokenizer = Tokenizer.from_file(str(prepared / "tokenizer.json"))
+        for split, documents in splits.items():
+            write_jsonl(prepared / f"{split}.jsonl", documents)
+        local_tokenizer = prepared / "tokenizer.json"
+        if tokenizer_path is None:
+            tokenizer = train_tokenizer(prepared / "train.jsonl", local_tokenizer, vocab_size)
+            tokenizer_policy = "byte-level BPE fitted on the training split only"
+        else:
+            shutil.copyfile(tokenizer_path, local_tokenizer)
+            tokenizer = Tokenizer.from_file(str(local_tokenizer))
+            tokenizer_policy = "existing tokenizer copied byte-for-byte"
         special_ids = {name: tokenizer.token_to_id(name) for name in SPECIAL_TOKENS}
         if any(token_id is None for token_id in special_ids.values()):
             raise ValueError("Tokenizer is missing required Blaude special tokens")
@@ -71,7 +79,6 @@ def ingest(input_path, tokenizer_path, output, domain, *, source_metadata=None,
         split_stats = {}
         for split, documents in splits.items():
             path = prepared / f"{split}.jsonl"
-            write_jsonl(path, documents)
             stats = encode_split(tokenizer, path, prepared / split)
             stats["training_windows_at_context_256"] = len(
                 TokenDataset(prepared, split, pad_id=special_ids["<|pad|>"]))
@@ -86,7 +93,7 @@ def ingest(input_path, tokenizer_path, output, domain, *, source_metadata=None,
             "preprocessing": "NFKC and whitespace normalization, quality filtering, global exact deduplication, and token encoding",
             "filter_settings": {"min_words": min_words, "max_words": max_words,
                                 "min_ascii_letter_fraction": 0.95},
-            "tokenizer_policy": "existing tokenizer copied byte-for-byte",
+            "tokenizer_policy": tokenizer_policy,
             "vocab_size": tokenizer.get_vocab_size(), "special_token_ids": special_ids,
             "context_length": 256, "splits": split_stats,
             "files": {path.name: file_hash(path) for path in sorted(prepared.iterdir())},
@@ -101,8 +108,11 @@ def ingest(input_path, tokenizer_path, output, domain, *, source_metadata=None,
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", dest="input_path", type=Path, required=True)
-    parser.add_argument("--tokenizer", dest="tokenizer_path", type=Path,
-                        default=Path("data/week1/tokenizer.json"))
+    tokenizer_mode = parser.add_mutually_exclusive_group()
+    tokenizer_mode.add_argument("--tokenizer", dest="tokenizer_path", type=Path,
+                                default=Path("data/week1/tokenizer.json"))
+    tokenizer_mode.add_argument("--train-tokenizer", action="store_true", help="fit a new byte-level BPE on train only")
+    parser.add_argument("--vocab-size", type=int, default=4096, help="maximum vocabulary size with --train-tokenizer")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--domain", required=True)
     parser.add_argument("--source-metadata", type=Path)
@@ -110,8 +120,11 @@ def main():
     parser.add_argument("--seed", type=int, default=299)
     parser.add_argument("--min-words", type=int, default=15)
     parser.add_argument("--max-words", type=int, default=1000)
+    args = vars(parser.parse_args())
+    if args.pop("train_tokenizer"):
+        args["tokenizer_path"] = None
     try:
-        manifest = ingest(**vars(parser.parse_args()))
+        manifest = ingest(**args)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     print(json.dumps(manifest["splits"], indent=2))

@@ -1,6 +1,48 @@
 # Blaude
 
-Blaude is a Course 299 project to build a small English language model from scratch.
+Blaude Studio is a local playground for modern-English text continuation and
+token inspection. It uses a local pretrained SmolLM2-360M checkpoint for
+generation and includes WikiText-2 as the local corpus for Blaude experiments.
+The default request allows 128 new tokens. The pretrained model can generate
+up to 256 per request and waits for at least 100 before ending a long request.
+
+## Start Blaude Studio
+
+From the project folder in PowerShell, with the dataset and model downloaded:
+
+```powershell
+.\.venv\Scripts\python.exe -B -m blaude.studio
+```
+
+Open [Blaude Studio](http://127.0.0.1:8765/). It listens only on this computer.
+Use `--port` to change the port or `--pretrained` to choose another local
+pretrained checkpoint. `--data` and `--checkpoint` select a matching dataset
+and a Blaude Transformer checkpoint for a from-scratch experiment.
+
+### Prepare the Studio dataset and model
+
+[WikiText-2](https://huggingface.co/datasets/Salesforce/wikitext) contains
+modern English Wikipedia articles. Preparation keeps the published article
+splits and fits a Blaude tokenizer only on the training split. The manifest
+records the source revision and file hashes. The separate
+[SmolLM2-360M](https://huggingface.co/HuggingFaceTB/SmolLM2-360M) checkpoint
+generates text locally and uses its own tokenizer.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e '.[studio]'
+.\.venv\Scripts\python.exe -B -m blaude.wikitext
+.\.venv\Scripts\python.exe -B -m blaude.check data/wikitext-2
+.\.venv\Scripts\hf.exe download HuggingFaceTB/SmolLM2-360M config.json generation_config.json tokenizer.json tokenizer_config.json special_tokens_map.json model.safetensors README.md --revision f8027fd0eaeea54caa13c31d31b9fdc459c38b49 --local-dir artifacts/smollm2-360m
+```
+
+To train a Blaude Transformer from scratch on WikiText-2, run `blaude.train`
+with `--data data/wikitext-2` and a fresh output directory. Use
+`blaude.ingest --train-tokenizer` to prepare another local JSONL corpus.
+
+## Course experiments
+
+Blaude is a Course 299 project for building a small English language model from
+scratch and studying how it adapts to new domains on a CPU.
 Weeks 1 and 2 are implemented: prepare stories, train a tokenizer, load batches,
 and build a decoder-only Transformer. A tiny-batch experiment checks that it can
 learn. Week 3 adds training, validation, resumable checkpoints, a bigram baseline,
@@ -9,6 +51,23 @@ Week 5 adds prompt experiments with adjustable sampling and output length.
 Week 6 compares the Bigram and Transformer on the same prompt.
 Week 7 adds local corpora, adapts a saved Transformer to Python documentation,
 and measures both checkpoints on held-out text from both domains.
+The replay study compares technical-only training with training that mixes in
+TinyStories at the same target budget. It measures how much the new domain
+improves and how much performance the model retains on its original domain.
+
+## Run the replay study
+
+With the Week 7 data and the Week 4 checkpoint in place, run the technical-only
+control and a 20% TinyStories replay arm across three seeds:
+
+```powershell
+.\.venv\Scripts\python.exe -B -m blaude.replay_study --output artifacts/replay-study-new
+```
+
+The experiment saves each final checkpoint, a JSON report, and a comparison
+chart. Choose another output folder to test additional ratios with
+`--replay-percents 10 20 40`. The [replay study guide](docs/replay_study.md)
+shows the measured results, explains the controls, and gives a replay command.
 
 ## Run the Week 7 showcase
 

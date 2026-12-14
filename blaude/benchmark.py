@@ -23,10 +23,9 @@ PROMPTS = {
 SAMPLING = {"seed": 299, "temperature": 0.7, "top_k": 20, "max_new_tokens": 35}
 
 
-def evaluation_data(directory, state, config):
+def evaluation_data(directory, training_hashes, config):
     manifest_path = directory / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    training_hashes = state["settings"]["source_data_sha256"]
     filenames = set(training_hashes) | {
         "train.jsonl", "validation.jsonl", "test.jsonl", "test.tokens.npy", "test.offsets.npy",
     }
@@ -53,6 +52,18 @@ def evaluation_data(directory, state, config):
         "test_file_sha256": {name: digest for name, digest in hashes.items() if name.startswith("test.")},
     }
     return dataset, ids, details
+
+
+def cross_domain_test_data(stories, technical, story_hashes, tech_hashes, config):
+    """Verify both held-out sets and reject exact cross-split duplicates."""
+    story_data, story_ids, story_details = evaluation_data(stories, story_hashes, config)
+    tech_data, tech_ids, tech_details = evaluation_data(technical, tech_hashes, config)
+    used_ids = set().union(story_ids["train"], story_ids["validation"], tech_ids["train"], tech_ids["validation"])
+    if ((story_ids["test"] | tech_ids["test"]) & used_ids) or (story_ids["test"] & tech_ids["test"]):
+        raise ValueError("An exact normalized test document ID appears in another dataset split")
+    return {"TinyStories": story_data, "Technical text": tech_data}, {
+        "TinyStories": story_details, "Technical text": tech_details,
+    }
 
 
 def timed_evaluation(model, dataset, batch_size, max_batches, repeats):
@@ -101,20 +112,18 @@ def run_benchmark(original, adapted, stories, technical, output, *, batch_size=8
             or adapted_state["settings"]["source_data_sha256"]["tokenizer.json"] != tokenizer_hash):
         raise ValueError("Use the same architecture and tokenizer for both models")
 
-    story_data, story_ids, story_details = evaluation_data(stories, base_state, base_model.config)
-    tech_data, tech_ids, tech_details = evaluation_data(technical, adapted_state, base_model.config)
-    used_ids = set().union(story_ids["train"], story_ids["validation"], tech_ids["train"], tech_ids["validation"])
-    if ((story_ids["test"] | tech_ids["test"]) & used_ids) or (story_ids["test"] & tech_ids["test"]):
-        raise ValueError("An exact normalized test document ID appears in another dataset split")
-
-    datasets = {"TinyStories": (story_data, story_batches), "Technical text": (tech_data, 0)}
+    datasets, dataset_details = cross_domain_test_data(
+        stories, technical, base_state["settings"]["source_data_sha256"],
+        adapted_state["settings"]["source_data_sha256"], base_model.config,
+    )
+    batch_caps = {"TinyStories": story_batches, "Technical text": 0}
     models = {"Original": base_model, "Adapted": adapted_model}
     matrix = {}
-    for domain, (dataset, max_batches) in datasets.items():
+    for domain, dataset in datasets.items():
         matrix[domain] = {}
         for label, model in models.items():
             print(f"Scoring {label} on {domain}...", flush=True)
-            matrix[domain][label] = timed_evaluation(model, dataset, batch_size, max_batches, repeats)
+            matrix[domain][label] = timed_evaluation(model, dataset, batch_size, batch_caps[domain], repeats)
         if matrix[domain]["Original"]["tokens"] != matrix[domain]["Adapted"]["tokens"]:
             raise RuntimeError(f"Models scored different numbers of targets on {domain}")
 
@@ -129,7 +138,7 @@ def run_benchmark(original, adapted, stories, technical, output, *, batch_size=8
     report = {
         "models": {"Original": model_details(original, base_state),
                    "Adapted": model_details(adapted, adapted_state)},
-        "datasets": {"TinyStories": story_details, "Technical text": tech_details},
+        "datasets": dataset_details,
         "tokenizer_sha256": tokenizer_hash,
         "protocol": {"batch_size": batch_size, "context_length": base_model.config.context_length,
                      "story_test_batch_cap": story_batches, "technical_test_batch_cap": 0,

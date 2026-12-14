@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Blaude Studio</title>
+  <link rel="stylesheet" href="/studio.css">
+  <script src="/studio.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/" aria-label="Blaude Studio home"><span class="brand-mark" aria-hidden="true">B</span>Blaude<span class="brand-divider"></span><span class="brand-studio">Studio</span></a>
+      <span class="server-status" id="server-status" data-status="loading"><span></span><span id="server-label">Connecting</span></span>
+    </div>
+  </header>
+
+  <main>
+    <div class="intro">
+      <h1>Model Playground</h1>
+      <p>Write a prompt, see how Blaude tokenizes it, and try a continuation.</p>
+    </div>
+
+    <div class="workspace">
+      <div class="primary">
+        <section class="card" aria-labelledby="prompt-title">
+          <div class="card-heading">
+            <h2 id="prompt-title">Prompt</h2>
+            <button type="button" class="text-button" id="example">Use example</button>
+          </div>
+          <form id="prompt-form">
+            <label class="visually-hidden" for="prompt">Prompt text</label>
+            <textarea id="prompt" maxlength="1000" rows="4" required spellcheck="false">The coffee shop was usually quiet in the morning. Today, a line stretched out the door because</textarea>
+            <div class="settings">
+              <label for="temperature">Temperature <output id="temperature-value" for="temperature">0.7</output>
+                <input id="temperature" type="range" min="0.2" max="1.5" step="0.1" value="0.7">
+              </label>
+              <label for="length">Max new tokens<input id="length" type="number" min="1" max="256" value="128" required></label>
+              <label for="seed">Seed<input id="seed" type="number" min="0" max="4294967295" value="299" required></label>
+            </div>
+            <div class="actions">
+              <button type="submit" id="generate" class="button primary-button" disabled>Generate <span aria-hidden="true">↗</span></button>
+              <button type="button" id="inspect" class="button secondary-button" disabled>Inspect prompt</button>
+              <span id="request-status" role="status"></span>
+            </div>
+          </form>
+        </section>
+
+        <section class="card" aria-labelledby="continuation-title">
+          <div class="card-heading"><h2 id="continuation-title">Continuation</h2><span class="muted small" id="generation-metrics"></span></div>
+          <div id="continuation" class="continuation" aria-live="polite"><span class="placeholder">Your generated text will appear here.</span></div>
+        </section>
+      </div>
+
+      <aside class="sidebar" aria-label="Model inspection and dataset">
+        <section class="card" aria-labelledby="next-title">
+          <div class="card-heading"><h2 id="next-title">Next-token predictions</h2><span class="muted small" id="inspect-metrics"></span></div>
+          <p class="placeholder" id="prediction-placeholder">Inspect a prompt to see the model’s five most likely next tokens.</p>
+          <ul class="predictions" id="predictions" hidden></ul>
+          <details id="token-details" hidden>
+            <summary>Prompt tokens <span id="token-count" class="muted small"></span></summary>
+            <ul class="tokens" id="tokens" aria-label="Prompt tokens and token IDs"></ul>
+          </details>
+        </section>
+
+        <section class="card dataset-card" aria-labelledby="dataset-title">
+          <div class="card-heading"><h2 id="dataset-title">Local dataset</h2></div>
+          <h3 id="dataset-name">Loading dataset…</h3>
+          <p class="muted small" id="dataset-source"></p>
+          <dl id="dataset-splits" class="dataset-splits"></dl>
+          <div class="model-spec">
+            <p class="small" id="model-name"></p>
+            <p class="muted small" id="model-spec"></p>
+          </div>
+        </section>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>
