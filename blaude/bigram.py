@@ -10,11 +10,13 @@ from .train import load_data
 
 
 class BigramModel:
-    def __init__(self, vocab_size, alpha=0.1):
+    def __init__(self, vocab_size, alpha=0.1, *, counts=None):
         if vocab_size < 1 or not math.isfinite(alpha) or alpha <= 0:
             raise ValueError("Vocabulary and smoothing alpha must be positive")
         self.alpha = alpha
-        self.counts = np.zeros((vocab_size, vocab_size), dtype=np.uint64)
+        if counts is not None and (counts.shape != (vocab_size, vocab_size) or counts.dtype != np.uint64):
+            raise ValueError("The Bigram count table does not match the vocabulary")
+        self.counts = np.zeros((vocab_size, vocab_size), dtype=np.uint64) if counts is None else counts
 
     def fit(self, dataset):
         self.counts.fill(0)

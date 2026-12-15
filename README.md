@@ -1,23 +1,22 @@
 # Blaude
 
-Blaude Studio is a local playground for modern-English text continuation and
-token inspection. It uses a local pretrained SmolLM2-360M checkpoint for
-generation and includes WikiText-2 as the local corpus for Blaude experiments.
-The default request allows 128 new tokens. The pretrained model can generate
-up to 256 per request and waits for at least 100 before ending a long request.
+Blaude Studio is a local playground for training and inspecting small language
+models. It starts with the course-trained TinyStories Transformer. The model
+library also lists the local SmolLM2-360M checkpoint when available, along with
+prepared course checkpoints and models trained in the Studio.
 
 ## Start Blaude Studio
 
-From the project folder in PowerShell, with the dataset and model downloaded:
+From the project folder in PowerShell, with `data/week1` and the Week 4 checkpoint:
 
 ```powershell
 .\.venv\Scripts\python.exe -B -m blaude.studio
 ```
 
-Open [Blaude Studio](http://127.0.0.1:8765/). It listens only on this computer.
-Use `--port` to change the port or `--pretrained` to choose another local
-pretrained checkpoint. `--data` and `--checkpoint` select a matching dataset
-and a Blaude Transformer checkpoint for a from-scratch experiment.
+Open [Blaude Studio](http://127.0.0.1:8765/) and see the
+[Studio guide](docs/studio.md) for token stepping, attention, dataset import,
+training, checkpoint loading, and benchmarks. Use `--port` to change the port.
+`--data` and `--checkpoint` select another matching dataset and Blaude checkpoint.
 
 ### Prepare the Studio dataset and model
 
@@ -38,6 +37,12 @@ generates text locally and uses its own tokenizer.
 To train a Blaude Transformer from scratch on WikiText-2, run `blaude.train`
 with `--data data/wikitext-2` and a fresh output directory. Use
 `blaude.ingest --train-tokenizer` to prepare another local JSONL corpus.
+
+To start the Studio directly with the downloaded pretrained model:
+
+```powershell
+.\.venv\Scripts\python.exe -B -m blaude.studio --pretrained artifacts/smollm2-360m
+```
 
 ## Course experiments
 

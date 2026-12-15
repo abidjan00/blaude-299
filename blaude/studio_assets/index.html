@@ -18,10 +18,10 @@
   <main>
     <div class="intro">
       <h1>Model Playground</h1>
-      <p>Write a prompt, see how Blaude tokenizes it, and try a continuation.</p>
+      <nav class="section-links" aria-label="Studio sections"><a href="#playground">Playground</a><a href="#training">Dataset &amp; training</a><a href="#benchmarks">Benchmarks</a></nav>
     </div>
 
-    <div class="workspace">
+    <div class="workspace" id="playground">
       <div class="primary">
         <section class="card" aria-labelledby="prompt-title">
           <div class="card-heading">
@@ -30,7 +30,7 @@
           </div>
           <form id="prompt-form">
             <label class="visually-hidden" for="prompt">Prompt text</label>
-            <textarea id="prompt" maxlength="1000" rows="4" required spellcheck="false">The coffee shop was usually quiet in the morning. Today, a line stretched out the door because</textarea>
+            <textarea id="prompt" maxlength="1000" rows="4" required spellcheck="false">Once upon a time, a little fox found a red ball.</textarea>
             <div class="settings">
               <label for="temperature">Temperature <output id="temperature-value" for="temperature">0.7</output>
                 <input id="temperature" type="range" min="0.2" max="1.5" step="0.1" value="0.7">
@@ -41,6 +41,8 @@
             <div class="actions">
               <button type="submit" id="generate" class="button primary-button" disabled>Generate <span aria-hidden="true">↗</span></button>
               <button type="button" id="inspect" class="button secondary-button" disabled>Inspect prompt</button>
+              <button type="button" id="step" class="button secondary-button" disabled>Next token</button>
+              <button type="button" id="reset-step" class="text-button" hidden>Reset steps</button>
               <span id="request-status" role="status"></span>
             </div>
           </form>
@@ -49,13 +51,35 @@
         <section class="card" aria-labelledby="continuation-title">
           <div class="card-heading"><h2 id="continuation-title">Continuation</h2><span class="muted small" id="generation-metrics"></span></div>
           <div id="continuation" class="continuation" aria-live="polite"><span class="placeholder">Your generated text will appear here.</span></div>
+          <ol class="tokens" id="generation-steps" aria-label="Generated token steps" hidden></ol>
+        </section>
+
+        <section class="card" aria-labelledby="attention-title">
+          <div class="card-heading"><h2 id="attention-title">Attention visualizer</h2></div>
+          <div class="actions field-group">
+            <label>Layer <select id="attention-layer" aria-label="Attention layer"></select></label>
+            <label>Head <select id="attention-head" aria-label="Attention head"></select></label>
+            <button id="attention" type="button" class="button secondary-button" disabled>Show attention</button>
+          </div>
+          <p class="muted small" id="attention-status">View where each prompt token attends in the active Transformer.</p>
+          <div id="attention-view" hidden>
+            <canvas id="attention-plot" width="630" height="630" aria-label="Attention weights by query and key token"></canvas>
+            <label class="field-group">Query token <select id="attention-query"></select></label>
+            <p class="muted small" id="attention-detail" aria-live="polite"></p>
+          </div>
         </section>
       </div>
 
       <aside class="sidebar" aria-label="Model inspection and dataset">
+        <section class="card" aria-labelledby="library-title">
+          <div class="card-heading"><h2 id="library-title">Model library</h2></div>
+          <label class="field-group">Active model <select id="model-select" disabled></select></label>
+          <p id="model-status" class="muted small" role="status"></p>
+        </section>
         <section class="card" aria-labelledby="next-title">
           <div class="card-heading"><h2 id="next-title">Next-token predictions</h2><span class="muted small" id="inspect-metrics"></span></div>
           <p class="placeholder" id="prediction-placeholder">Inspect a prompt to see the model’s five most likely next tokens.</p>
+          <p class="muted small" id="prediction-context"></p>
           <ul class="predictions" id="predictions" hidden></ul>
           <details id="token-details" hidden>
             <summary>Prompt tokens <span id="token-count" class="muted small"></span></summary>
@@ -75,6 +99,57 @@
         </section>
       </aside>
     </div>
+
+    <section class="studio-section" id="training" aria-labelledby="training-title">
+      <h2 class="section-title" id="training-title">Dataset &amp; training</h2>
+      <div class="lab-grid">
+        <section class="card" aria-labelledby="import-title">
+          <div class="card-heading"><h3 id="import-title">Dataset studio</h3></div>
+          <form class="form-stack" id="import-form">
+            <label>Dataset name <input id="import-name" required maxlength="60"></label>
+            <label>Text file <input id="import-file" type="file" accept=".txt,.jsonl" required></label>
+            <p class="muted small">Use UTF-8 JSONL or plain text with blank lines between passages. Ungrouped imports need 20 unique passages after cleaning.</p>
+            <button class="button secondary-button" id="import-submit" type="submit">Prepare dataset</button>
+          </form>
+          <p class="muted small panel-status" id="import-status" role="status"></p>
+        </section>
+        <section class="card" aria-labelledby="train-title">
+          <div class="card-heading"><h3 id="train-title">Training lab</h3></div>
+          <form class="form-stack" id="train-form">
+            <label>Dataset <select id="train-dataset" required></select></label>
+            <p class="muted small" id="train-dataset-details"></p>
+            <label>Architecture <select id="train-architecture"><option value="transformer">Transformer</option><option value="bigram">Bigram</option></select></label>
+            <div class="train-options" id="transformer-options">
+              <label>Preset <select id="train-preset"><option value="small">Small · 2 blocks · width 64 · 4 heads</option><option value="full">Full · 4 blocks · width 256 · 4 heads</option></select></label>
+              <label>Updates <input id="train-steps" type="number" min="1" max="200" value="20" required></label>
+              <label>Learning rate <input id="train-rate" type="number" min="0.000001" max="0.1" step="any" value="0.0003" required></label>
+            </div>
+            <label>Batch size <input id="train-batch" type="number" min="1" max="16" value="4" required></label>
+            <button class="button primary-button" id="train-submit" type="submit" disabled>Start training</button>
+          </form>
+        </section>
+      </div>
+      <section class="card training-progress" aria-labelledby="progress-title">
+        <div class="card-heading"><h3 id="progress-title">Training runs</h3></div>
+        <label class="field-group">Run <select id="run-select"><option value="">Choose a run</option></select></label>
+        <p class="muted small panel-status" id="train-status" role="status">Start a run to monitor validation loss.</p>
+        <button id="load-run" type="button" class="button secondary-button" hidden>Load this checkpoint</button>
+        <div class="table-scroll" id="train-history" hidden></div>
+        <details id="train-log" hidden><summary>Training log</summary><pre id="train-log-text"></pre></details>
+      </section>
+    </section>
+
+    <section class="studio-section" id="benchmarks" aria-labelledby="benchmark-title">
+      <h2 class="section-title" id="benchmark-title">Benchmark lab</h2>
+      <section class="card">
+        <div class="card-heading"><h3>Live CPU benchmark</h3></div>
+        <p class="muted small">Uses the active model and playground prompt. Compare rows with the same prompt and settings.</p>
+        <div class="actions field-group"><label>Generation limit <input id="bench-length" type="number" min="1" max="64" value="16"></label><button class="button secondary-button" id="benchmark" type="button" disabled>Measure CPU latency</button></div>
+        <p class="muted small panel-status" id="bench-status" role="status"></p>
+        <div id="live-benchmarks" class="table-scroll" hidden></div>
+      </section>
+      <div class="lab-grid training-progress" id="saved-reports"></div>
+    </section>
   </main>
 </body>
 </html>
