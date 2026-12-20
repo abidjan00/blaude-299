@@ -40,11 +40,13 @@
             </div>
             <div class="actions">
               <button type="submit" id="generate" class="button primary-button" disabled>Generate <span aria-hidden="true">↗</span></button>
+              <button type="button" id="story" class="button secondary-button" hidden disabled>Continue story</button>
               <button type="button" id="inspect" class="button secondary-button" disabled>Inspect prompt</button>
               <button type="button" id="step" class="button secondary-button" disabled>Next token</button>
               <button type="button" id="reset-step" class="text-button" hidden>Reset steps</button>
               <span id="request-status" role="status"></span>
             </div>
+            <p id="story-hint" class="muted small" hidden>Continue story uses SmolLM2 Instruct. Generate uses the selected model, including experimental checkpoints.</p>
           </form>
         </section>
 

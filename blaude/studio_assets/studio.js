@@ -23,6 +23,7 @@ const chatExamples = [
 let ready = false;
 let busy = false;
 let details;
+let storyModel;
 let history = [];
 let ended = false;
 let attention;
@@ -37,7 +38,7 @@ function element(tag, text, className) {
   return node;
 }
 
-async function request(path, input) {
+async function request(path, input, onPreview) {
   const payload = input && "prompt" in input ? { ...input, model_id: get("model-select").value } : input;
   const options = input === undefined ? {} : {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
@@ -55,7 +56,8 @@ async function request(path, input) {
         const record = JSON.parse(line);
         if (record.error) throw new Error(record.error);
         if ("text" in record) return record;
-        if (promptInput.value === input.prompt) continuation.textContent = record.preview;
+        if (onPreview) onPreview(record.preview);
+        else if (promptInput.value === input.prompt) continuation.textContent = record.preview;
       }
     }
   }
@@ -73,6 +75,7 @@ function updateButtons() {
   const disabled = !ready || busy || !promptInput.value.trim();
   inspectButton.disabled = disabled;
   generateButton.disabled = disabled;
+  get("story").disabled = disabled || !storyModel;
   get("step").disabled = disabled || ended || history.length >= Number(get("length").value);
   get("attention").disabled = disabled || !details?.heads;
   get("benchmark").disabled = disabled;
@@ -142,6 +145,55 @@ function showContinuation(result, prompt) {
   get("generation-metrics").textContent = `${result.new_tokens} tokens · ${Math.round(result.latency_ms)} ms`;
 }
 
+function storyText(opening, answer) {
+  const text = answer.trim();
+  if (text.toLowerCase().startsWith(opening.toLowerCase())) return opening + text.slice(opening.length);
+  if (opening.toLowerCase().startsWith(text.toLowerCase())) return opening;
+  return opening + " " + text;
+}
+
+async function continueStory() {
+  if (busy || !ready || !storyModel || !get("prompt-form").reportValidity()) return;
+  const original = promptInput.value;
+  const opening = original.trim();
+  if (!opening) return;
+  const prompt = 'Write a short, realistic paragraph starting with the exact sentence below. Keep the same narrator and tense. Describe how the narrator solves the problem, step by step, with a clear ending. Use simple language. Output only the paragraph.\n\n' + opening;
+  if (prompt.length > 1000) {
+    setStatus("Shorten the opening to leave room for the story instructions.", true);
+    return;
+  }
+  busy = true;
+  clearOutput();
+  updateButtons();
+  try {
+    if (get("model-select").value !== storyModel || !details.chat) {
+      setStatus("Loading SmolLM2 Instruct…");
+      const model = await request("/api/model", { id: storyModel });
+      const current = promptInput.value;
+      renderModel(model);
+      promptInput.value = current;
+      get("model-select").value = storyModel;
+    }
+    if (promptInput.value !== original) return;
+    setStatus("Continuing your story…");
+    const result = await request("/api/generate", {
+      prompt, stream: true, temperature: Number(temperatureInput.value),
+      seed: Number(get("seed").value), max_new_tokens: Number(get("length").value),
+    }, (preview) => {
+      if (promptInput.value === original) continuation.textContent = storyText(opening, preview);
+    });
+    if (promptInput.value === original) {
+      showContinuation({ ...result, text: storyText(opening, result.text) }, opening);
+    }
+    setStatus("");
+  } catch (error) {
+    setStatus(error.message, true);
+  } finally {
+    busy = false;
+    updateButtons();
+  }
+}
+
 async function run(action) {
   if (busy || !ready || !promptInput.reportValidity() || !promptInput.value.trim()) return;
   const prompt = promptInput.value;
@@ -209,6 +261,9 @@ function options(select, values, selected, placeholder) {
 async function refreshLibrary() {
   const library = await request("/api/library");
   options(get("model-select"), library.models, library.active);
+  storyModel = library.models.find((model) => model.label.startsWith("SmolLM2-360M Instruct"))?.id;
+  get("story").hidden = get("story-hint").hidden = !storyModel;
+  updateButtons();
   datasets = library.datasets;
   options(get("train-dataset"), datasets, get("train-dataset").value || "stories");
   showDataset();
@@ -479,6 +534,7 @@ get("prompt-form").addEventListener("submit", (event) => {
   run("generate");
 });
 inspectButton.addEventListener("click", () => run("inspect"));
+get("story").addEventListener("click", continueStory);
 promptInput.addEventListener("input", clearOutput);
 temperatureInput.addEventListener("input", () => { get("temperature-value").value = temperatureInput.value; clearOutput(); });
 get("seed").addEventListener("input", clearOutput);
