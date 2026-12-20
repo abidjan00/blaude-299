@@ -30,13 +30,17 @@ MAX_ATTENTION_TOKENS = 24
 class PreviewStreamer:
     """Transformers sends the prompt first, then one sampled token at a time."""
 
-    def __init__(self, tokenizer, send):
+    def __init__(self, tokenizer, send, skip_prompt=False):
         self.tokenizer = tokenizer
         self.send = send
         self.ids = []
+        self.skip_prompt = skip_prompt
+        self.first = True
 
     def put(self, tokens):
-        first = not self.ids
+        first, self.first = self.first, False
+        if first and self.skip_prompt:
+            return
         self.ids.extend(tokens.flatten().tolist())
         if not first:
             self.send({"preview": self.tokenizer.decode(self.ids).rstrip("\ufffd")})
@@ -50,11 +54,16 @@ class Studio:
         self.lock = Lock()
         manifest = json.loads((data / "manifest.json").read_text(encoding="utf-8"))
         self.pretrained = checkpoint is None
+        self.chat = None
         self.bigram = checkpoint is not None and checkpoint.suffix == ".npz"
         if self.pretrained:
             from transformers import AutoModelForCausalLM
 
             self.tokenizer = Tokenizer.from_file(str(pretrained / "tokenizer.json"))
+            config = pretrained / "tokenizer_config.json"
+            if config.exists() and json.loads(config.read_text(encoding="utf-8")).get("chat_template"):
+                from transformers import AutoTokenizer
+                self.chat = AutoTokenizer.from_pretrained(pretrained, local_files_only=True)
             self.model = AutoModelForCausalLM.from_pretrained(
                 pretrained, local_files_only=True, use_safetensors=True, dtype=torch.float32,
             ).eval()
@@ -94,6 +103,7 @@ class Studio:
             "splits": {name: {"passages": split["stories"], "tokens": split["tokens_including_eos"],
                               "groups": len(split.get("source_groups", []))} for name, split in manifest["splits"].items()},
             "model": model_name, "pretrained": self.pretrained, "checkpoint_step": checkpoint_step,
+            "chat": self.chat is not None,
             "parameters": sum(parameter.numel() for parameter in self.model.parameters()),
             "context_length": self.context_length, "vocabulary": self.tokenizer.get_vocab_size(),
             "layers": 0 if self.bigram else (self.model.config.num_hidden_layers if self.pretrained else self.model.config.n_layers),
@@ -112,6 +122,9 @@ class Studio:
         ids = self.tokenizer.encode(prompt, add_special_tokens=False).ids
         if not ids or self.special_ids.intersection(ids):
             raise ValueError("Enter ordinary prompt text without reserved tokens.")
+        if self.chat is not None:
+            return self.chat.apply_chat_template(
+                [{"role": "user", "content": prompt}], tokenize=True, add_generation_prompt=True)
         return ids
 
     def next_logits(self, ids):
@@ -154,7 +167,8 @@ class Studio:
             return {"token": {"id": token_id, "label": self.token_label(token_id),
                               "probability": probabilities[selected].item()},
                     "next_tokens": self.predictions(logits), "stopped": stopped,
-                    "text": self.tokenizer.decode(ids if stopped else ids + [token_id]),
+                    "text": self.tokenizer.decode((history if self.chat is not None else ids)
+                                                  + ([] if stopped else [token_id])),
                     "new_tokens": len(history) + int(not stopped),
                     "latency_ms": (perf_counter() - started) * 1000}
 
@@ -222,15 +236,17 @@ class Studio:
             torch.manual_seed(seed)
             output = self.model.generate(
                 inputs, attention_mask=torch.ones_like(inputs), max_new_tokens=max_new_tokens,
-                min_new_tokens=100 if max_new_tokens >= 100 else 0, do_sample=True, temperature=temperature,
-                top_p=0.92, top_k=40, repetition_penalty=1.1, no_repeat_ngram_size=5,
+                do_sample=True, temperature=temperature,
+                top_p=0.92, top_k=40, repetition_penalty=1.05 if self.chat is not None else 1.1,
+                no_repeat_ngram_size=0 if self.chat is not None else 5,
                 suppress_tokens=sorted(self.special_ids - self.eos_ids), pad_token_id=min(self.eos_ids),
                 use_cache=True, streamer=streamer,
             )[0].tolist()
         new_ids = output[len(ids):]
         if new_ids and new_ids[-1] in self.eos_ids:
             new_ids.pop()
-        return {"text": self.tokenizer.decode(ids + new_ids), "new_tokens": len(new_ids)}
+        text = self.tokenizer.decode(new_ids if self.chat is not None else ids + new_ids)
+        return {"text": text, "new_tokens": len(new_ids)}
 
 
 class StudioHandler(BaseHTTPRequestHandler):
@@ -288,7 +304,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         try:
             try:
                 send(studio.complete(prompt, temperature, length, seed,
-                                     PreviewStreamer(studio.tokenizer, send)))
+                                     PreviewStreamer(studio.tokenizer, send, studio.chat is not None)))
             except (ValueError, RuntimeError) as error:
                 send({"error": str(error)})
         except OSError:

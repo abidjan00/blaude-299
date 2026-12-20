@@ -15,6 +15,11 @@ const examples = [promptInput.defaultValue,
 const number = new Intl.NumberFormat();
 const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
 let exampleIndex = 0;
+const chatExamples = [
+  "Write a short story about a little fox who finds a red ball.",
+  "Why does ice float on water? Explain in two sentences.",
+  "Give me three ideas for a rainy afternoon.",
+];
 let ready = false;
 let busy = false;
 let details;
@@ -165,6 +170,15 @@ async function run(action) {
 }
 
 function renderModel(model) {
+    if (Boolean(details?.chat) !== Boolean(model.chat)) {
+      const previous = details?.chat ? chatExamples : examples;
+      if (previous.includes(promptInput.value)) {
+        exampleIndex = 0;
+        promptInput.value = (model.chat ? chatExamples : examples)[0];
+      }
+      temperatureInput.value = model.chat ? "0.2" : "0.7";
+      get("temperature-value").value = temperatureInput.value;
+    }
     details = model;
     get("dataset-name").textContent = details.dataset;
     get("dataset-source").textContent = details.collection ? `${details.collection} · passages by split` : "Passages by split";
@@ -454,8 +468,9 @@ async function start() {
 }
 
 get("example").addEventListener("click", () => {
-  exampleIndex = (exampleIndex + 1) % examples.length;
-  promptInput.value = examples[exampleIndex];
+  const choices = details?.chat ? chatExamples : examples;
+  exampleIndex = (exampleIndex + 1) % choices.length;
+  promptInput.value = choices[exampleIndex];
   clearOutput();
   promptInput.focus();
 });

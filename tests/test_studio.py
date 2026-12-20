@@ -46,6 +46,34 @@ def test_step_and_attention_use_the_loaded_model(studio):
     assert measured["new_tokens"] <= 2 and measured["tokens_per_second"] >= 0
 
 
+def test_chat_uses_template_and_returns_only_answer(studio, monkeypatch):
+    import torch
+    from unittest.mock import Mock
+    from blaude.studio import PreviewStreamer
+
+    active = studio.active
+    chat = Mock()
+    chat.apply_chat_template.return_value = [4, 5, 6]
+    monkeypatch.setattr(active, "chat", chat)
+    model = Mock()
+    monkeypatch.setattr(active, "model", model)
+    answer = active.tokenizer.encode("fox", add_special_tokens=False).ids
+    model.generate.return_value = torch.tensor([[4, 5, 6, *answer, min(active.eos_ids)]])
+    active.context_length = 256
+    result = active.complete_pretrained("What animal?", 0.3, 128, 299)
+    chat.apply_chat_template.assert_called_once_with(
+        [{"role": "user", "content": "What animal?"}], tokenize=True, add_generation_prompt=True)
+    assert "min_new_tokens" not in model.generate.call_args.kwargs
+    assert result == {"text": "fox", "new_tokens": len(answer)}
+    records = []
+    preview = PreviewStreamer(active.tokenizer, records.append, skip_prompt=True)
+    preview.put(torch.tensor([[4, 5, 6]]))
+    assert not records
+    for token in answer:
+        preview.put(torch.tensor([token]))
+    assert records[-1]["preview"] == result["text"]
+
+
 def test_pretrained_preview_precedes_final_response(studio, monkeypatch):
     import torch
 

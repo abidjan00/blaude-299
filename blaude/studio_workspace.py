@@ -62,6 +62,11 @@ class StudioWorkspace:
             if dataset in datasets and checkpoint.is_file():
                 model = (label, datasets[dataset][1], checkpoint, None)
                 models["startup" if model[1:] == self.initial[1:] else key] = model
+        instruct = self.root / "artifacts/smollm2-360m-instruct"
+        if "wikitext" in datasets and all((instruct / file).is_file() for file in
+                                         ("model.safetensors", "tokenizer.json", "config.json", "tokenizer_config.json")):
+            model = ("SmolLM2-360M Instruct · questions and instructions", datasets["wikitext"][1], None, instruct)
+            models["startup" if model[1:] == self.initial[1:] else "smollm2-instruct"] = model
         pretrained = self.root / "artifacts/smollm2-360m"
         if "wikitext" in datasets and all((pretrained / file).is_file()
                                           for file in ("model.safetensors", "tokenizer.json", "config.json")):

@@ -16,7 +16,9 @@ if not errorlevel 1 (
     exit /b 0
 )
 echo Loading Studio. Keep this window open while using http://127.0.0.1:8765/
-if exist "artifacts\smollm2-360m\model.safetensors" (
+if exist "artifacts\smollm2-360m-instruct\model.safetensors" (
+    "%runtime%" -B -u -m blaude.studio --pretrained artifacts/smollm2-360m-instruct
+) else if exist "artifacts\smollm2-360m\model.safetensors" (
     "%runtime%" -B -u -m blaude.studio --pretrained artifacts/smollm2-360m
 ) else (
     "%runtime%" -B -u -m blaude.studio

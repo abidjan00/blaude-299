@@ -7,6 +7,18 @@ prepared course checkpoints and models trained in the Studio.
 
 ## Start Blaude Studio
 
+On Windows, double-click `Start-Studio.cmd` to use the installed SmolLM2-360M
+Instruct model for questions and instructions. The launcher falls back to the
+base model for text completion and then to the course checkpoint. The model
+selector lets you switch between installed models. Each chat prompt stands alone.
+
+To install the instruction model after preparing WikiText-2 and the Studio
+dependencies below, run this from the project folder.
+
+```powershell
+.\.venv\Scripts\hf.exe download HuggingFaceTB/SmolLM2-360M-Instruct config.json generation_config.json tokenizer.json tokenizer_config.json special_tokens_map.json model.safetensors --revision a10cc1512eabd3dde888204e902eca88bddb4951 --local-dir artifacts/smollm2-360m-instruct
+```
+
 From the project folder in PowerShell, with `data/week1` and the Week 4 checkpoint:
 
 ```powershell
