@@ -46,6 +46,37 @@ def test_step_and_attention_use_the_loaded_model(studio):
     assert measured["new_tokens"] <= 2 and measured["tokens_per_second"] >= 0
 
 
+def test_pretrained_preview_precedes_final_response(studio, monkeypatch):
+    import torch
+
+    active = studio.active
+    monkeypatch.setattr(active, "pretrained", True)
+    ids = active.tokenizer.encode("A little fox").ids
+
+    def complete(prompt, temperature, length, seed, streamer):
+        streamer.put(torch.tensor([ids[:-1]]))
+        streamer.put(torch.tensor(ids[-1:]))
+        streamer.end()
+        return {"text": active.tokenizer.decode(ids), "new_tokens": 1}
+
+    monkeypatch.setattr(active, "complete", complete)
+    with ThreadingHTTPServer(("127.0.0.1", 0), StudioHandler) as server:
+        server.workspace = studio
+        thread = Thread(target=server.handle_request, daemon=True)
+        thread.start()
+        client = HTTPConnection("127.0.0.1", server.server_port, timeout=10)
+        try:
+            client.request("POST", "/api/generate", json.dumps({"prompt": "A little", "stream": True}),
+                           {"Content-Type": "application/json"})
+            response = client.getresponse()
+            assert response.status == 200
+            preview, final = map(json.loads, response)
+            assert preview["preview"] == final["text"]
+        finally:
+            client.close()
+            thread.join(timeout=2)
+
+
 def test_local_api_imports_text_and_keeps_registered_model(studio):
     paragraphs = "\n\n".join(f"The student reads book number {i} every day." for i in range(24))
     with ThreadingHTTPServer(("127.0.0.1", 0), StudioHandler) as server:

@@ -38,6 +38,22 @@ async function request(path, input) {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
   };
   const response = await fetch(path, options);
+  if (response.headers.get("Content-Type")?.startsWith("application/x-ndjson")) {
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let pending = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) throw new Error("Generation stopped before completion.");
+      const lines = (pending + value).split("\n");
+      pending = lines.pop();
+      for (const line of lines) {
+        const record = JSON.parse(line);
+        if (record.error) throw new Error(record.error);
+        if ("text" in record) return record;
+        if (promptInput.value === input.prompt) continuation.textContent = record.preview;
+      }
+    }
+  }
   const result = await response.json();
   if (!response.ok) throw new Error(result.error);
   return result;
@@ -133,6 +149,7 @@ async function run(action) {
     if (promptInput.value === prompt) showInspection(inspection);
     if (action === "generate" && promptInput.value === prompt) {
       const completion = await request("/api/generate", {
+        stream: true,
         prompt, temperature: Number(temperatureInput.value), max_new_tokens: Number(get("length").value),
         seed: Number(get("seed").value),
       });

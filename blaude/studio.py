@@ -27,6 +27,24 @@ MAX_NEW_TOKENS = 256
 MAX_ATTENTION_TOKENS = 24
 
 
+class PreviewStreamer:
+    """Transformers sends the prompt first, then one sampled token at a time."""
+
+    def __init__(self, tokenizer, send):
+        self.tokenizer = tokenizer
+        self.send = send
+        self.ids = []
+
+    def put(self, tokens):
+        first = not self.ids
+        self.ids.extend(tokens.flatten().tolist())
+        if not first:
+            self.send({"preview": self.tokenizer.decode(self.ids).rstrip("\ufffd")})
+
+    def end(self):
+        pass  # The handler sends the final text and timing together.
+
+
 class Studio:
     def __init__(self, data, checkpoint, pretrained):
         self.lock = Lock()
@@ -185,17 +203,17 @@ class Studio:
                 "threads": torch.get_num_threads(), "model": self.details["model"],
                 "parameters": self.details["parameters"]}
 
-    def complete(self, prompt, temperature, max_new_tokens, seed):
+    def complete(self, prompt, temperature, max_new_tokens, seed, streamer=None):
         with self.lock:
             started = perf_counter()
             if self.pretrained:
-                result = self.complete_pretrained(prompt, temperature, max_new_tokens, seed)
+                result = self.complete_pretrained(prompt, temperature, max_new_tokens, seed, streamer)
             else:
                 result = generate(self.model, self.tokenizer, prompt, max_new_tokens, seed,
                                   temperature=temperature, top_k=40)
             return {"text": result["text"], "new_tokens": result["new_tokens"], "latency_ms": (perf_counter() - started) * 1000}
 
-    def complete_pretrained(self, prompt, temperature, max_new_tokens, seed):
+    def complete_pretrained(self, prompt, temperature, max_new_tokens, seed, streamer=None):
         ids = self.encode_prompt(prompt)
         if len(ids) + max_new_tokens > self.context_length:
             raise ValueError("The prompt and continuation exceed the model's context window.")
@@ -207,7 +225,7 @@ class Studio:
                 min_new_tokens=100 if max_new_tokens >= 100 else 0, do_sample=True, temperature=temperature,
                 top_p=0.92, top_k=40, repetition_penalty=1.1, no_repeat_ngram_size=5,
                 suppress_tokens=sorted(self.special_ids - self.eos_ids), pad_token_id=min(self.eos_ids),
-                use_cache=True,
+                use_cache=True, streamer=streamer,
             )[0].tolist()
         new_ids = output[len(ids):]
         if new_ids and new_ids[-1] in self.eos_ids:
@@ -256,6 +274,26 @@ class StudioHandler(BaseHTTPRequestHandler):
         else:
             self.send_json(404, {"error": "Page not found."})
 
+    def stream_completion(self, studio, prompt, temperature, length, seed):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.close_connection = True
+        self.end_headers()
+
+        def send(record):
+            self.wfile.write((json.dumps(record) + "\n").encode())
+
+        try:
+            try:
+                send(studio.complete(prompt, temperature, length, seed,
+                                     PreviewStreamer(studio.tokenizer, send)))
+            except (ValueError, RuntimeError) as error:
+                send({"error": str(error)})
+        except OSError:
+            return  # Client disconnected during generation.
+
     def do_POST(self):
         if not self.local_host():
             return
@@ -281,7 +319,8 @@ class StudioHandler(BaseHTTPRequestHandler):
             self.log_error("Studio request failed: %s", error)
             self.send_json(500, {"error": "The Studio could not complete this request. Check the server log."})
         else:
-            self.send_json(200, result)
+            if result is not None:
+                self.send_json(200, result)
 
     def post_result(self, data):
         workspace = self.server.workspace
@@ -316,6 +355,8 @@ class StudioHandler(BaseHTTPRequestHandler):
             return studio.step(prompt, data.get("history", []), temperature, seed)
         if self.path == "/api/benchmark":
             return studio.benchmark(prompt, temperature, length, seed)
+        if data.get("stream") is True and studio.pretrained:
+            return self.stream_completion(studio, prompt, temperature, length, seed)
         return studio.complete(prompt, temperature, length, seed)
 
 

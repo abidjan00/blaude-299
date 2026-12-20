@@ -52,13 +52,20 @@ class CausalSelfAttention(nn.Module):
             persistent=False,
         )
 
-    def forward(self, hidden, attention_mask):
+    def forward(self, hidden, attention_mask, cache=None):
         batch, length, width = hidden.shape
         # Split each token's vectors into query, key, and value, then into heads.
         qkv = self.qkv(hidden).reshape(batch, length, 3, self.n_heads, self.head_dim)
         query, key, value = qkv.permute(2, 0, 3, 1, 4).unbind(0)
+        if cache is not None:
+            if self in cache:
+                old_key, old_value = cache[self]
+                key = torch.cat((old_key, key), dim=2)
+                value = torch.cat((old_value, value), dim=2)
+            cache[self] = key, value
         scores = (query @ key.transpose(-2, -1)) / math.sqrt(self.head_dim)
-        allowed = self.causal_mask[:length, :length][None, None, :, :]
+        end = key.size(2)
+        allowed = self.causal_mask[end-length:end, :end][None, None, :, :]
         allowed = allowed & attention_mask[:, None, None, :]
         scores = scores.masked_fill(~allowed, float("-inf"))
         # The public model requires nonempty, right-padded rows. Every query has
@@ -83,8 +90,8 @@ class TransformerBlock(nn.Module):
             nn.Dropout(config.dropout),
         )
 
-    def forward(self, hidden, attention_mask):
-        hidden = hidden + self.attention(self.attention_norm(hidden), attention_mask)
+    def forward(self, hidden, attention_mask, cache=None):
+        hidden = hidden + self.attention(self.attention_norm(hidden), attention_mask, cache)
         hidden = hidden + self.feed_forward(self.feed_forward_norm(hidden))
         return hidden
 
@@ -113,6 +120,20 @@ class BlaudeModel(nn.Module):
 
     def parameter_count(self):
         return sum(parameter.numel() for parameter in self.parameters())
+
+    def decode_next(self, input_ids, cache):
+        """Score an unpadded generation window, appending one token per call."""
+        length = input_ids.size(1)
+        # Sliding the window reassigns learned positions to every retained token.
+        if cache and length != cache[self.blocks[0].attention][0].size(2) + 1:
+            cache.clear()
+        start = length - 1 if cache else 0
+        positions = torch.arange(start, length, device=input_ids.device)
+        hidden = self.token_embedding(input_ids[:, start:]) + self.position_embedding(positions)
+        mask = torch.ones_like(input_ids, dtype=torch.bool)
+        for block in self.blocks:
+            hidden = block(hidden, mask, cache)
+        return self.output(self.final_norm(hidden[:, -1]))
 
     def forward(self, input_ids, attention_mask=None, labels=None):
         if input_ids.ndim != 2 or input_ids.dtype != torch.long:

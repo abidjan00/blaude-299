@@ -18,6 +18,17 @@ def model():
                                   n_heads=4, n_layers=2, d_ff=64, dropout=0.0)).eval()
 
 
+def test_cached_predictions_match_full_windows(model):
+    ids = torch.randint(1, 31, (1, 16))
+    cache = {}
+    with torch.inference_mode():
+        for end in range(3, 17):
+            window = ids[:, max(0, end - model.config.context_length):end]
+            expected = model(window)["logits"][:, -1]
+            torch.testing.assert_close(model.decode_next(window, cache), expected)
+            assert len(cache) == model.config.n_layers
+
+
 def test_output_shapes_and_gradients_reach_all_model_parts(model):
     inputs = torch.tensor([[3, 4, 5, 6], [7, 8, 9, 0]])
     targets = torch.tensor([[4, 5, 6, 2], [8, 9, 2, -100]])

@@ -59,11 +59,15 @@ def generate(model, tokenizer, prompt, max_new_tokens=80, seed=299, *,
     model.eval()
     stopped_on_eos = False
     try:
-        with torch.no_grad():
+        with torch.inference_mode():
+            cache = {}
             for _ in range(max_new_tokens):
                 # Keep the newest context and restart learned positions at zero.
                 inputs = torch.tensor([ids[-model.config.context_length:]], dtype=torch.long)
-                scores = model(inputs)["logits"][0, -1].clone()
+                if isinstance(model, BlaudeModel):
+                    scores = model.decode_next(inputs, cache)[0]
+                else:
+                    scores = model(inputs)["logits"][0, -1].clone()
                 scores[blocked] = -float("inf")
                 finite_count = int(torch.isfinite(scores).sum())
                 if not finite_count:
